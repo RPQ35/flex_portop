@@ -1,0 +1,124 @@
+/**
+ * Main Google Apps Script for Dynamic Portfolio API
+ */
+
+const PROJECT_IMAGES_FOLDER_ID = "1ST6NeKn1SQ1FLTTeZhe1R7t6SEFlSddE";
+
+/**
+ * Serves JSON data when requested via HTTP GET (Web App endpoint)
+ */
+function doGet(e) {
+  const portfolioData = getAllPortfolioData();
+  
+  return ContentService.createTextOutput(JSON.stringify(portfolioData))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Fetches and formats data from all spreadsheet tabs into a structured JSON object
+ */
+function getAllPortfolioData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // 1. Sync project image URLs first
+  syncProjectImageUrls();
+  
+  return {
+    profile: getProfileData(ss.getSheetByName("Profile")),
+    academicHistory: getTableData(ss.getSheetByName("Academic History")),
+    prestations: getTableData(ss.getSheetByName("Prestations")),
+    contacts: getTableData(ss.getSheetByName("Contacts")),
+    projects: getTableData(ss.getSheetByName("Projects"))
+  };
+}
+
+/**
+ * Reads Key-Value pairs from the Profile tab
+ */
+function getProfileData(sheet) {
+  if (!sheet) return {};
+  const data = sheet.getDataRange().getValues();
+  const profile = {};
+  
+  // Skip header row (row 0)
+  for (let i = 1; i < data.length; i++) {
+    const key = data[i][0];
+    const val = data[i][1];
+    if (key) {
+      profile[key.toString().toLowerCase().trim()] = val;
+    }
+  }
+  return profile;
+}
+
+/**
+ * Converts generic sheet table into an array of objects based on column headers
+ */
+function getTableData(sheet) {
+  if (!sheet) return [];
+  const data = sheet.getDataRange().getValues();
+  if (data.length < 2) return [];
+  
+  const headers = data[0].map(h => toCamelCase(h.toString()));
+  const result = [];
+  
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    // Check if row has any data
+    if (row.join("").trim() === "") continue;
+    
+    const obj = {};
+    headers.forEach((header, colIndex) => {
+      obj[header] = row[colIndex];
+    });
+    result.push(obj);
+  }
+  
+  return result;
+}
+
+/**
+ * Automatically scans the Google Drive folder for matching file names
+ * and populates direct download/view links into Column G (Image Direct URL) of the Projects sheet.
+ */
+function syncProjectImageUrls() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName("Projects");
+  if (!sheet || !PROJECT_IMAGES_FOLDER_ID || PROJECT_IMAGES_FOLDER_ID === "YOUR_IMAGE_FOLDER_ID_HERE") return;
+  
+  const folder = DriveApp.getFolderById(PROJECT_IMAGES_FOLDER_ID);
+  const data = sheet.getDataRange().getValues();
+  
+  // Find column indexes
+  const headers = data[0].map(h => h.toString().toLowerCase().trim());
+  const fileNameCol = headers.indexOf("image file name");
+  const directUrlCol = headers.indexOf("image direct url");
+  
+  if (fileNameCol === -1 || directUrlCol === -1) return;
+  
+  for (let i = 1; i < data.length; i++) {
+    const fileName = data[i][fileNameCol];
+    if (fileName && fileName.toString().trim() !== "") {
+      const files = folder.getFilesByName(fileName.toString().trim());
+      if (files.hasNext()) {
+        const file = files.next();
+        const fileId = file.getId();
+        const directUrl = "https://drive.google.com/uc?export=view&id=" + fileId;
+        sheet.getRange(i + 1, directUrlCol + 1).setValue(directUrl);
+      }
+    }
+  }
+}
+
+/**
+ * Helper to convert text headers to camelCase for clean JSON keys
+ */
+function toCamelCase(str) {
+  return str
+    .replace(/[^a-zA-Z0-9 ]/g, "")
+    .toLowerCase()
+    .replace(/(?:^\w|[A-Z]|\b\w|\s+)/g, function(match, index) {
+      if (+match === 0) return "";
+      return index === 0 ? match.toLowerCase() : match.toUpperCase();
+    });
+}
